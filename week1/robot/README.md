@@ -1,6 +1,6 @@
-# Robot 2 bánh mô phỏng: Nhiệm vụ 1 đến 4
+# Robot 2 bánh mô phỏng: Nhiệm vụ 1 đến 9
 
-Bốn bài tập điều khiển một robot 2 bánh bằng Python. Mỗi bài thêm một khả năng cho robot:
+Chín bài tập điều khiển một robot 2 bánh bằng Python. Mỗi bài thêm một khả năng cho robot:
 
 | Nhiệm vụ | Robot làm được gì | Kiến thức chính |
 |---|---|---|
@@ -8,6 +8,11 @@ Bốn bài tập điều khiển một robot 2 bánh bằng Python. Mỗi bài t
 | [2. Phanh trước tường](#nhiệm-vụ-2-phanh-trước-tường) | Tự dừng khi gần vật cản | Đọc cảm biến, quãng đường phanh |
 | [3. Tự tìm cờ](#nhiệm-vụ-3-robot-tự-tìm-cờ) | Tới cờ dù cờ ở đâu | Góc, sai số, điều khiển P |
 | [4. Đọc hộp đen](#nhiệm-vụ-4-đọc-hộp-đen) | Đánh giá chuyến đi bằng số liệu | NumPy, tính quãng đường |
+| [5. Đi tuần](#nhiệm-vụ-5-đi-tuần) | Đi qua nhiều cờ, nhiều vòng | List, máy trạng thái |
+| [6. Cảm biến nhiễu](#nhiệm-vụ-6-cảm-biến-nhiễu) | Phanh đúng dù cảm biến báo sai | Lọc nhiễu |
+| [7. Né vật cản](#nhiệm-vụ-7-né-vật-cản) | Vòng qua vật cản | Vector |
+| [8. Tìm K tốt nhất](#nhiệm-vụ-8-tìm-k-tốt-nhất) | Tự thử và chọn tham số | Thí nghiệm, biểu đồ |
+| [9. Giao hàng](#nhiệm-vụ-9-robot-giao-hàng) | Đi nhiều cờ và né vật cản | Ghép mọi thứ |
 
 ## Cách chạy
 
@@ -24,7 +29,7 @@ python nv1_toi_co.py
 | `source .venv/bin/activate` | Bật môi trường Python của dự án, nơi đã cài NumPy |
 | `python tên_file.py` | Chạy chương trình, trình duyệt mở ra cho xem robot chạy |
 
-Cần có Python 3 và NumPy (`pip install numpy`).
+Cần có Python 3, NumPy và Matplotlib (`pip install numpy matplotlib`). Matplotlib chỉ dùng ở Nhiệm vụ 8.
 
 ## Những phần dùng chung
 
@@ -58,6 +63,9 @@ Nhận vào trạng thái của robot, trả về **2 số**: tốc độ bánh 
 | `goal=(x, y)` | Vị trí lá cờ. Tới gần dưới 0.15 m là đạt |
 | `wall_x=2.0` | Đặt bức tường tại x = 2.0 m |
 | `start=(x, y, theta)` | Vị trí và hướng lúc xuất phát, mặc định là (0, 0, 0) |
+| `path=[(x, y), ...]` | Nhiều lá cờ phải đi qua theo thứ tự (Nhiệm vụ 5, 9) |
+| `obstacles=[(x, y, r), ...]` | Vật cản tròn bán kính r (Nhiệm vụ 7, 9) |
+| `noise=True` | Cảm biến có nhiễu (Nhiệm vụ 6) |
 | `title="..."` | Tiêu đề hiện trên trang |
 
 ### Giới hạn của robot
@@ -393,9 +401,408 @@ Kiểm tra lại bằng tay:
 
 ---
 
-## Bốn nhiệm vụ nối với nhau thế nào?
+## Nhiệm vụ 5: Đi tuần
 
-- **Nhiệm vụ 1** cho biết 2 bánh tạo ra chuyển động ra sao.
-- **Nhiệm vụ 2** cho robot biết phản ứng với cảm biến.
-- **Nhiệm vụ 3** ghép hai điều đó: đo sai số rồi tự chỉnh bánh xe, lặp lại liên tục. Cách làm này gọi là **điều khiển vòng kín**.
-- **Nhiệm vụ 4** đo xem bộ điều khiển tốt tới đâu, để chỉnh `K` bằng số liệu thay vì cảm tính.
+File: [nv5_di_tuan.py](nv5_di_tuan.py)
+
+### Đề bài
+
+Robot bảo vệ phải đi qua 4 lá cờ **theo đúng thứ tự**, rồi quay lại cờ 1 và đi thêm một vòng nữa. Tổng cộng là 8 lượt cờ.
+
+### Phân tích
+
+Bộ lái ở Nhiệm vụ 3 chỉ biết đi tới **một** điểm. Nếu chỉ dùng nó, robot tới cờ 1 rồi quay vòng mãi ở đó. Nó thiếu hai thứ:
+- **Trí nhớ:** mình đang đi tới cờ số mấy?
+- **Quy tắc chuyển:** khi nào thì đổi sang cờ kế tiếp?
+
+Ta chia robot thành 2 phần:
+
+| Phần | Nhiệm vụ | Trong code |
+|---|---|---|
+| Bộ não | Chọn cờ cần tới | `control` và `nho["i"]` |
+| Tay lái | Lái tới điểm được giao | `lai_toi`, chính là Nhiệm vụ 3 |
+
+### Cách giải
+
+**Bước 1. Tạo trí nhớ bên ngoài hàm.**
+
+```python
+nho = {"i": 0}
+```
+
+Biến tạo bên trong `control` mất đi sau mỗi lần gọi. `nho` nằm ngoài nên giữ được giá trị, giống biến `static` trong C.
+
+**Bước 2. Đo khoảng cách tới cờ hiện tại.**
+
+```python
+x, y = CO[nho["i"]]
+con_lai = math.hypot(x - robot.x, y - robot.y)
+```
+
+**Bước 3. Tới gần thì chuyển cờ.**
+
+```python
+if con_lai < 0.1 :
+    nho["i"] = (nho["i"] + 1) % len(CO)
+    x, y = CO[nho["i"]]
+```
+
+Dùng `< 0.1` thay vì `== 0`, vì robot gần như không bao giờ đứng đúng tâm cờ từng milimét.
+
+Phép `%` (chia lấy dư) giúp số thứ tự quay về 0 sau cờ cuối:
+
+| `nho["i"]` | Cộng 1 | Chia 4 lấy dư |
+|---|---|---|
+| 0 | 1 | 1 |
+| 1 | 2 | 2 |
+| 2 | 3 | 3 |
+| 3 | 4 | **0**, quay lại cờ 1 |
+
+**Bước 4. Giao điểm đến cho tay lái.**
+
+```python
+return lai_toi(robot, x, y)
+```
+
+Kết quả: qua đủ 8 cờ sau **44.5 giây**.
+
+### Hàm và lệnh đã dùng
+
+| Cú pháp | Tác dụng |
+|---|---|
+| `CO = [(1.2, 0.0), ...]` | List chứa các toạ độ, mỗi toạ độ là một tuple (x, y) |
+| `CO[0]` | Phần tử đầu tiên. List đếm từ 0 |
+| `x, y = CO[0]` | Tách một tuple thành 2 biến |
+| `nho = {"i": 0}`, `nho["i"]` | Dict: lưu giá trị theo tên, đọc lại bằng tên |
+| `len(CO)` | Số phần tử của list. Thêm cờ thì code vẫn đúng |
+| `(a + 1) % n` | Đếm xoay vòng từ 0 đến n − 1. **Cần ngoặc**, vì `%` được tính trước `+` |
+| `math.hypot(a, b)` | √(a² + b²), khoảng cách giữa 2 điểm |
+| `path=CO * 2` | List lặp lại 2 lần, để mô phỏng yêu cầu đi 2 vòng |
+
+### Điều rút ra
+
+Robot nhớ mình đang ở bước nào và chuyển bước khi đủ điều kiện. Cách làm này gọi là **máy trạng thái**, dùng ở hầu hết robot thật.
+
+---
+
+## Nhiệm vụ 6: Cảm biến nhiễu
+
+File: [nv6_cam_bien_nhieu.py](nv6_cam_bien_nhieu.py)
+
+### Đề bài
+
+Giống Nhiệm vụ 2, robot phải dừng cách tường 5 đến 15 cm. Nhưng lần này cảm biến không hoàn hảo: số đo dao động nhẹ, và thỉnh thoảng có một số **sai hẳn** (3 cm hoặc 400 cm).
+
+Robot có phanh khẩn cấp: đã phanh là không chạy lại.
+
+### Phân tích
+
+Nếu tin ngay số đo mới nhất, chỉ cần một lần cảm biến báo nhầm 3 cm là robot phanh hẳn, dù tường còn cách vài mét.
+
+Số sai chỉ xuất hiện **lẻ loi**, còn các số xung quanh vẫn đúng. Vậy đừng tin một số, hãy nhìn **5 số gần nhất**.
+
+Ví dụ khi tường còn cách khoảng 200 cm:
+
+```
+5 số gần nhất:  201, 200, 3, 200, 199
+Số mới nhất có thể là 3        → phanh nhầm
+Trung bình = 803 / 5 = 160.6   → chưa phanh, đúng
+```
+
+### Cách giải
+
+**Bước 1. Lưu mọi số đo vào list.**
+
+```python
+so_do.append(robot.front)
+```
+
+**Bước 2. Lấy trung bình 5 số cuối.** Cách này gọi là **trung bình trượt**.
+
+```python
+khoang_cach = np.mean(so_do[-5:])
+```
+
+**Bước 3. Quyết định dựa trên số đã lọc, và nhớ lại quyết định đó.**
+
+```python
+if khoang_cach < 15:
+    nho["da_phanh"] = True
+speed = 0.0 if nho["da_phanh"] else 0.2
+```
+
+### So sánh các cách lọc
+
+Chạy thử mỗi cách 200 lần:
+
+| Cách | Thành công | Dừng cách tường |
+|---|---|---|
+| Tin số mới nhất | 0/200 | 200 đến 330 cm |
+| **Trung bình 5 số** (đang dùng) | **200/200** | 8.0 đến 13.6 cm |
+| Trung vị 5 số | 200/200 | 8.8 đến 11.2 cm |
+
+Trung vị là số đứng giữa sau khi sắp xếp. Với ví dụ trên: 3, 199, **200**, 200, 201. Số sai bị đẩy ra rìa nên không ảnh hưởng gì, còn trung bình vẫn bị nó kéo lệch. Vì vậy trung vị dừng ổn định hơn. Muốn thử, đổi `np.mean` thành `np.median`.
+
+Lọc càng nhiều số thì càng mượt nhưng robot phản ứng càng chậm.
+
+### Hàm và lệnh đã dùng
+
+| Cú pháp | Tác dụng |
+|---|---|
+| `so_do = []` | Tạo list rỗng |
+| `so_do.append(x)` | Thêm `x` vào cuối list |
+| `so_do[-5:]` | 5 phần tử cuối. List chưa đủ 5 thì lấy hết, không báo lỗi |
+| `np.mean(list)` | Trung bình cộng |
+| `np.median(list)` | Trung vị |
+| `a if điều_kiện else b` | Chọn `a` khi đúng, `b` khi sai. Giống `điều_kiện ? a : b` trong C |
+| `noise=True` | Bật chế độ cảm biến nhiễu |
+
+---
+
+## Nhiệm vụ 7: Né vật cản
+
+File: [nv7_ne_vat_can.py](nv7_ne_vat_can.py)
+
+### Đề bài
+
+Giữa robot và lá cờ có một vật cản tròn, bán kính 0.3 m. Tới được cờ mà không va vào nó.
+
+### Phân tích
+
+Tưởng tượng có hai lực tác động lên robot:
+- Lá cờ **kéo** robot lại gần.
+- Vật cản **đẩy** robot ra xa, càng gần đẩy càng mạnh.
+
+Robot đi theo hướng của **tổng hai lực**. Ở xa chỉ có lực kéo nên robot đi thẳng. Tới gần vật cản, lực đẩy bẻ hướng đi sang bên.
+
+Mỗi lực là một **vector**: một mũi tên có hướng và độ dài, viết bằng mảng NumPy `[x, y]`.
+
+### Cách giải
+
+**Bước 1. Tính lực kéo.**
+
+```python
+keo = CO - vi_tri
+keo = keo / np.linalg.norm(keo)
+```
+
+Lấy điểm đích trừ điểm hiện tại được mũi tên chỉ về cờ. Chia cho độ dài của chính nó để độ dài luôn bằng 1, nếu không thì cờ càng xa kéo càng mạnh.
+
+**Bước 2. Tính lực đẩy.**
+
+```python
+ra_xa = vi_tri - VAT_CAN
+d = np.linalg.norm(ra_xa)
+if d < 0.8:
+    day = ra_xa / d * (0.8 - d) * 4
+```
+
+Đọc công thức `ra_xa / d * (0.8 - d) * 4` theo từng phần:
+
+| Phần | Ý nghĩa |
+|---|---|
+| `ra_xa / d` | Hướng đẩy, độ dài bằng 1 |
+| `(0.8 - d)` | Độ mạnh: bằng 0 khi cách 0.8 m, tăng dần khi tới gần |
+| `* 4` | Hệ số chỉnh lực đẩy |
+
+`d` tính từ **tâm** vật cản.
+
+**Bước 3. Cộng hai lực rồi lái theo hướng đó.**
+
+```python
+huong = keo + day
+sai_so = wrap(math.atan2(huong[1], huong[0]) - robot.theta)
+w = 5.0 * sai_so
+```
+
+Từ đây trở đi giống Nhiệm vụ 3, chỉ thay hướng tới cờ bằng hướng của tổng lực.
+
+### Ảnh hưởng của hệ số lực đẩy
+
+| Hệ số | Kết quả |
+|---|---|
+| 0 (không đẩy) | Va vật cản |
+| 2 | Vẫn va, lực đẩy quá yếu |
+| 3 | Tới cờ sau 15.9 giây |
+| **4** | **Tới cờ sau 17.3 giây** |
+| 8 | Tới cờ sau 25.8 giây, đi vòng xa |
+
+### Hàm và lệnh đã dùng
+
+| Cú pháp | Tác dụng |
+|---|---|
+| `np.array([x, y])` | Tạo vector. Hai vector cộng, trừ được với nhau theo từng phần tử |
+| `a - b` | Mũi tên đi từ điểm `b` tới điểm `a` |
+| `np.linalg.norm(v)` | Độ dài của vector |
+| `v / np.linalg.norm(v)` | Giữ hướng, đưa độ dài về 1 (chuẩn hoá) |
+| `np.zeros(2)` | Vector `[0, 0]`: ban đầu chưa có lực đẩy |
+| `huong[0]`, `huong[1]` | Thành phần x và y của vector |
+| `obstacles=[(x, y, bán_kính)]` | Đặt vật cản vào sân |
+
+### Điều rút ra
+
+Cách này gọi là **trường thế** (potential field). Điểm yếu: nếu vật cản nằm chính xác trên đường thẳng tới cờ, lực kéo và lực đẩy ngược chiều nhau nên robot có thể bị kẹt.
+
+---
+
+## Nhiệm vụ 8: Tìm K tốt nhất
+
+File: [nv8_tim_k.py](nv8_tim_k.py)
+
+### Đề bài
+
+Ở Nhiệm vụ 3 ta đoán `K = 3`. Hãy để máy tính tự thử nhiều giá trị `K`, vẽ biểu đồ và chọn giá trị cho **hiệu quả cao nhất**.
+
+### Phân tích
+
+Thử một lần với một vị trí cờ thì chưa công bằng, vì cờ ở ngay phía trước luôn dễ hơn. Vì vậy mỗi `K` được thử với cờ ở **6 hướng**, rồi lấy trung bình. Hiệu quả tính như Nhiệm vụ 4.
+
+### Cách giải
+
+**Bước 1. Chọn các giá trị `K` trải rộng.**
+
+```python
+cac_k = [0.3, 0.5, 1, 2, 3, 5, 10, 20, 30]
+```
+
+**Bước 2. Với mỗi `K`, chạy 6 chuyến và lấy trung bình.**
+
+```python
+for K in cac_k:
+    ket_qua = [hieu_qua(K, goc) for goc in CAC_GOC]
+    trung_binh.append(np.mean(ket_qua))
+```
+
+Hàm `hieu_qua(K, goc)` cho robot chạy ngầm một chuyến, không mở trình duyệt, rồi trả về hiệu quả. Không tới được cờ thì tính là 0.
+
+**Bước 3. Tìm `K` có kết quả cao nhất.**
+
+```python
+k_tot_nhat = cac_k[np.argmax(trung_binh)]
+```
+
+`np.argmax` cho biết **vị trí** của số lớn nhất. Dùng vị trí đó để lấy ra `K` tương ứng.
+
+### Kết quả
+
+![Biểu đồ hiệu quả theo K](bieu_do_k.png)
+
+| `K` | 0.3 | 0.5 | 1 | 2 | 3 | **5** | 10 | 20 | 30 |
+|---|---|---|---|---|---|---|---|---|---|
+| Hiệu quả (%) | 0 | 77 | 84 | 93 | 97 | **99** | 97 | 93 | 89 |
+
+- **`K` quá nhỏ:** robot rẽ chậm, đi vòng rộng. Với 0.3, robot không tới được cờ ở cả 6 hướng.
+- **`K` quá lớn:** robot bẻ lái quá gắt, lắc qua lắc lại.
+- **`K = 5`** là tốt nhất trong các giá trị đã thử. Đó là lý do Nhiệm vụ 7 và 9 dùng `w = 5.0 * sai_so`.
+
+### Hàm và lệnh đã dùng
+
+| Cú pháp | Tác dụng |
+|---|---|
+| `[f(x) for x in list]` | Gọi `f` với từng phần tử, gom kết quả thành list mới |
+| `math.radians(độ)` | Đổi độ sang radian |
+| `simulate(control, goal=co)` | Chạy mô phỏng ngầm, trả về: thành công hay không, thông báo, dữ liệu chuyến đi |
+| `ok, _, frames = ...` | Nhận 3 giá trị, `_` là giá trị ta không cần dùng |
+| `np.argmax(list)` | Vị trí của phần tử lớn nhất |
+| `matplotlib.use("Agg")` | Vẽ thẳng ra file ảnh, không cần mở cửa sổ |
+| `plt.plot(x, y, "o-")` | Vẽ đường nối các điểm tròn |
+| `plt.xscale("log")` | Trục x theo thang logarit, để nhìn rõ cả số nhỏ lẫn số lớn |
+| `plt.xlabel`, `plt.ylabel`, `plt.title` | Đặt tên trục và tiêu đề |
+| `plt.savefig(đường_dẫn)` | Lưu biểu đồ thành ảnh |
+
+---
+
+## Nhiệm vụ 9: Robot giao hàng
+
+File: [nv9_giao_hang.py](nv9_giao_hang.py)
+
+### Đề bài
+
+Bài tổng kết: robot đi qua 3 lá cờ theo thứ tự, né 2 vật cản, càng nhanh càng tốt.
+
+### Phân tích
+
+Bài này không cần kiến thức mới, chỉ ghép những gì đã có:
+
+| Câu hỏi | Lấy từ |
+|---|---|
+| Đang đi tới cờ nào? | Nhiệm vụ 5 |
+| Né vật cản về hướng nào? | Nhiệm vụ 7, lặp cho từng vật cản |
+| Lái 2 bánh thế nào? | Nhiệm vụ 3, với `K = 5` từ Nhiệm vụ 8 |
+
+### Cách giải
+
+**Bước 1. Chọn cờ và tính lực kéo.**
+
+```python
+co = np.array(CO[nho["i"]])
+keo = co - vi_tri
+con_lai = np.linalg.norm(keo)
+if con_lai < 0.1 and nho["i"] < len(CO) - 1:
+    nho["i"] += 1
+keo = keo / con_lai
+```
+
+Ở đây robot chỉ đi 1 lượt, nên dùng điều kiện "chưa phải cờ cuối" thay cho phép `%`.
+
+**Bước 2. Cộng lực đẩy của từng vật cản.**
+
+```python
+for x, y, r in VAT_CAN:
+    vat_can = np.array([x, y])
+    ra_xa = vi_tri - vat_can
+    d = np.linalg.norm(ra_xa)
+    if d < r + 0.5:
+        day = ra_xa / d * (r + 0.5 - d) * 4
+        keo += day
+```
+
+Hai điểm khác Nhiệm vụ 7:
+- **`keo += day`** cộng dồn, để robot chịu lực của **mọi** vật cản.
+- **`r + 0.5`** thay cho số `0.8` cố định: robot bắt đầu né khi còn cách **mép** vật cản 0.5 m, dù vật cản to hay nhỏ.
+
+**Bước 3. Lái theo tổng lực.**
+
+```python
+sai_so = wrap(math.atan2(huong[1], huong[0]) - robot.theta)
+w = 5.0 * sai_so
+return 0.25 - w * 0.08, 0.25 + w * 0.08
+```
+
+Kết quả: qua đủ 3 cờ sau **36.2 giây**.
+
+### Làm sao để nhanh hơn?
+
+Thời gian khi thay đổi tốc độ và hệ số lực đẩy:
+
+| Tốc độ (m/s) | Lực đẩy 3 | Lực đẩy 4 | Lực đẩy 5 | Lực đẩy 6 |
+|---|---|---|---|---|
+| **0.25** | 35.8 s | **36.2 s** (hiện tại) | 37.3 s | 40.0 s |
+| 0.35 | 26.8 s | 28.0 s | 30.7 s | 32.6 s |
+| 0.40 | va | 25.5 s | 27.6 s | 30.3 s |
+| 0.45 | va | va | 24.6 s | 25.9 s |
+
+Chạy càng nhanh thì robot rẽ càng kém, nên phải đẩy mạnh hơn để kịp né. Nhưng đẩy quá mạnh thì đường đi dài ra. Tìm điểm cân bằng này là việc thường xuyên khi chỉnh robot thật.
+
+### Hàm và lệnh đã dùng
+
+| Cú pháp | Tác dụng |
+|---|---|
+| `for x, y, r in VAT_CAN:` | Lặp qua từng vật cản, tách luôn thành 3 biến |
+| `điều_kiện_1 and điều_kiện_2` | Chỉ đúng khi cả hai cùng đúng |
+| `keo += day` | Cộng thêm vector `day` vào `keo` |
+| `np.array(CO[0])` | Đổi tuple thành vector để trừ được với `vi_tri` |
+
+---
+
+## Chín nhiệm vụ nối với nhau thế nào?
+
+| Khả năng của robot | Nhiệm vụ | Tên gọi trong robotics |
+|---|---|---|
+| Di chuyển | 1 | Động học xe 2 bánh |
+| Cảm nhận | 2, 6 | Đọc và lọc cảm biến |
+| Tự lái | 3 | Điều khiển vòng kín, bộ điều khiển P |
+| Ghi nhớ việc đang làm | 5 | Máy trạng thái |
+| Né vật cản | 7 | Trường thế |
+| Đánh giá và tinh chỉnh | 4, 8 | Đo lường, tối ưu tham số |
+| Ghép tất cả | 9 | Robot tự hành |

@@ -3,6 +3,7 @@ import csv
 import json
 import math
 import os
+import random
 import subprocess
 import tempfile
 from pathlib import Path
@@ -46,29 +47,59 @@ def _ramp(current, target):
     return current + max(-step, min(step, target - current))
 
 
-def simulate(control, goal=None, wall_x=None, start=(0.0, 0.0, 0.0)):
-    """Chạy mô phỏng, trả về (thành_công, thông_báo, danh_sách_trạng_thái)."""
+def _noisy_sensor():
+    """Cảm biến nhiễu: dao động nhẹ, thỉnh thoảng có một số đo sai hẳn."""
+    wait = 25
+
+    def read(true_cm):
+        nonlocal wait
+        wait -= 1
+        if wait <= 0:
+            wait = random.randint(10, 60)
+            return random.choice([3.0, 400.0])
+        return max(0.0, true_cm + random.gauss(0, 0.7))
+
+    return read
+
+
+def simulate(control, goal=None, wall_x=None, start=(0.0, 0.0, 0.0), path=None, obstacles=(), noise=False):
+    """Chạy mô phỏng, trả về (thành_công, thông_báo, danh_sách_trạng_thái).
+
+    path: danh sách cờ phải đi qua theo thứ tự. obstacles: danh sách (x, y, bán_kính).
+    """
     robot = Robot(start)
-    robot.front = _front_cm(robot, wall_x)
+    goals = list(path) if path else ([goal] if goal else [])
+    reached = 0
+    max_time = MAX_TIME * 2 if path else MAX_TIME
+    sensor = _noisy_sensor() if noise else (lambda cm: cm)
+    gap = _front_cm(robot, wall_x)      # khoảng cách thật; robot chỉ thấy số đo của cảm biến
+    robot.front = sensor(gap)
     frames = []
     stopped = 0.0
     while True:
         frames.append((robot.t, robot.x, robot.y, robot.theta, robot.vL, robot.vR, robot.front))
-        if goal and math.hypot(goal[0] - robot.x, goal[1] - robot.y) < GOAL_RADIUS:
-            return True, f"Tới cờ sau {robot.t:.1f} giây!", frames
-        if wall_x is not None and robot.front <= 0:
+        for ox, oy, r in obstacles:
+            if math.hypot(ox - robot.x, oy - robot.y) < r + RADIUS:
+                return False, f"VA VẬT CẢN ở giây {robot.t:.1f}", frames
+        if goals and math.hypot(goals[reached][0] - robot.x, goals[reached][1] - robot.y) < GOAL_RADIUS:
+            reached += 1
+            if reached == len(goals):
+                what = f"Qua đủ {reached} cờ" if path else "Tới cờ"
+                return True, f"{what} sau {robot.t:.1f} giây!", frames
+        if wall_x is not None and gap <= 0:
             return False, f"ĐÂM TƯỜNG ở tốc độ {(robot.vL + robot.vR) / 2:.2f} m/s", frames
         if not (WORLD[0] < robot.x < WORLD[1] and WORLD[2] < robot.y < WORLD[3]):
             return False, "Robot chạy ra khỏi sân", frames
         stopped = stopped + DT if abs(robot.vL) + abs(robot.vR) < 0.001 else 0.0
         if stopped > 1.0:
-            if wall_x is not None and 5 <= robot.front <= 15:
-                return True, f"Dừng an toàn, cách tường {robot.front:.1f} cm!", frames
+            if wall_x is not None and 5 <= gap <= 15:
+                return True, f"Dừng an toàn, cách tường {gap:.1f} cm!", frames
             if wall_x is not None:
-                return False, f"Dừng cách tường {robot.front:.1f} cm, cần từ 5 đến 15 cm", frames
+                return False, f"Dừng cách tường {gap:.1f} cm, cần từ 5 đến 15 cm", frames
             return False, "Robot đứng yên, chưa tới cờ", frames
-        if robot.t >= MAX_TIME:
-            return False, f"Hết {MAX_TIME:.0f} giây mà chưa xong", frames
+        if robot.t >= max_time:
+            note = f", mới qua {reached}/{len(goals)} cờ" if path else ""
+            return False, f"Hết {max_time:.0f} giây mà chưa xong{note}", frames
 
         command = control(robot)
         if not isinstance(command, (tuple, list)) or len(command) != 2:
@@ -82,12 +113,14 @@ def simulate(control, goal=None, wall_x=None, start=(0.0, 0.0, 0.0)):
         robot.y += v * math.sin(robot.theta) * DT
         robot.theta = wrap(robot.theta + w * DT)
         robot.t += DT
-        robot.front = _front_cm(robot, wall_x)
+        gap = _front_cm(robot, wall_x)
+        robot.front = sensor(gap)
 
 
-def run(control, goal=None, wall_x=None, start=(0.0, 0.0, 0.0), title="Robot"):
+def run(control, goal=None, wall_x=None, start=(0.0, 0.0, 0.0), title="Robot",
+        path=None, obstacles=(), noise=False):
     """Chạy mô phỏng, ghi hộp đen, rồi mở trình duyệt để xem robot chạy."""
-    ok, message, frames = simulate(control, goal, wall_x, start)
+    ok, message, frames = simulate(control, goal, wall_x, start, path, obstacles, noise)
 
     with open(LOG_FILE, "w", newline="") as f:
         writer = csv.writer(f)
@@ -97,7 +130,8 @@ def run(control, goal=None, wall_x=None, start=(0.0, 0.0, 0.0), title="Robot"):
 
     print(("THÀNH CÔNG: " if ok else "CHƯA ĐẠT: ") + message)
 
-    data = {"ok": ok, "message": message, "title": title, "goal": goal, "wall": wall_x,
+    data = {"ok": ok, "message": message, "title": title, "wall": wall_x,
+            "goals": list(path) if path else ([goal] if goal else []), "obstacles": list(obstacles),
             "world": WORLD, "radius": RADIUS, "base": WHEEL_BASE, "goalRadius": GOAL_RADIUS,
             "dt": DT, "frames": [[round(n, 4) for n in f] for f in frames]}
     html = _PAGE.replace("__DATA__", json.dumps(data, ensure_ascii=False))
@@ -152,9 +186,11 @@ function draw(i){
   for(let a=Math.ceil(x0*2)/2;a<=x1;a+=.5){g.beginPath();g.moveTo(X(a),0);g.lineTo(X(a),c.height);g.stroke()}
   for(let a=Math.ceil(y0*2)/2;a<=y1;a+=.5){g.beginPath();g.moveTo(0,Y(a));g.lineTo(c.width,Y(a));g.stroke()}
   if(D.wall!==null){g.fillStyle='#a4452f';g.fillRect(X(D.wall),0,c.width-X(D.wall),c.height)}
-  if(D.goal){const [a,b]=D.goal;g.fillStyle='rgba(46,139,87,.25)';g.beginPath();g.arc(X(a),Y(b),D.goalRadius*S,0,7);g.fill();
+  for(const [a,b,r] of D.obstacles){g.fillStyle='#a4452f';g.beginPath();g.arc(X(a),Y(b),r*S,0,7);g.fill()}
+  D.goals.forEach(([a,b],n)=>{g.fillStyle='rgba(46,139,87,.25)';g.beginPath();g.arc(X(a),Y(b),D.goalRadius*S,0,7);g.fill();
     g.strokeStyle='#2c3a45';g.lineWidth=6;g.beginPath();g.moveTo(X(a),Y(b));g.lineTo(X(a),Y(b)-90);g.stroke();
-    g.fillStyle='#2e8b57';g.beginPath();g.moveTo(X(a),Y(b)-90);g.lineTo(X(a)+55,Y(b)-70);g.lineTo(X(a),Y(b)-50);g.fill()}
+    g.fillStyle='#2e8b57';g.beginPath();g.moveTo(X(a),Y(b)-90);g.lineTo(X(a)+55,Y(b)-70);g.lineTo(X(a),Y(b)-50);g.fill();
+    if(D.goals.length>1){g.fillStyle='#fff';g.font='bold 26px system-ui';g.fillText(n+1,X(a)+8,Y(b)-61)}});
   g.strokeStyle='#2f6fb3';g.lineWidth=6;g.lineJoin='round';g.beginPath();
   for(let k=0;k<=i;k++){const f=D.frames[k];k?g.lineTo(X(f[1]),Y(f[2])):g.moveTo(X(f[1]),Y(f[2]))}g.stroke();
   g.save();g.translate(X(x),Y(y));g.rotate(-th);
